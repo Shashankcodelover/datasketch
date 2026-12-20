@@ -81,6 +81,38 @@ async def test_mongo_flush_error_closes_client(monkeypatch):
     client.close.assert_called_once()
 
 
+@pytest.mark.parametrize("use_session", [False, True])
+async def test_aioredis_insert_rejects_empty_bytes_key_without_partial_write(use_session):
+    """Empty bytes keys with prepickle=False must fail before writing to keys or hashtables."""
+    lsh = AsyncMinHashLSH(
+        threshold=0.5,
+        num_perm=16,
+        prepickle=False,
+        storage_config={"type": "aioredis", "basename": b"test_empty_key", "redis": {"host": "localhost"}},
+    )
+    keys_storage = Mock(has_key=AsyncMock(return_value=False), insert=AsyncMock(), empty_buffer=AsyncMock())
+    hashtables = [Mock(insert=AsyncMock(), empty_buffer=AsyncMock()) for _ in range(lsh.b)]
+    lsh.keys = keys_storage
+    lsh.hashtables = hashtables
+    lsh._initialized = True
+
+    m = MinHash(num_perm=16)
+    m.update(b"hello")
+
+    with pytest.raises(ValueError, match="Empty bytes keys"):
+        if use_session:
+            async with lsh.insertion_session() as session:
+                await session.insert(b"", m)
+        else:
+            await lsh.insert(b"", m)
+
+    keys_storage.has_key.assert_not_awaited()
+    keys_storage.insert.assert_not_awaited()
+    for table in hashtables:
+        table.insert.assert_not_awaited()
+    assert lsh._minhash_scheme is None
+
+
 @pytest.mark.parametrize("params", [(0, 4), (2, 0), (-1, 4), (2, -1), (0, 0)])
 def test_init_rejects_nonpositive_params(params):
     # Storage is only opened on await, so this needs no Mongo or Redis.
@@ -208,6 +240,18 @@ class TestAsyncMinHashLSH:
             # Should raise TypeError when trying to insert with int key
             with pytest.raises(TypeError):
                 await lsh.insert(123, m1)
+
+    async def test_insert_empty_bytes_key_raises_without_partial_write(self, storage_config):
+        """Empty bytes keys on aioredis with prepickle=False must raise without partial writes."""
+        if storage_config["type"] != "aioredis":
+            return
+        async with AsyncMinHashLSH(storage_config=storage_config, threshold=0.5, num_perm=16, prepickle=False) as lsh:
+            m = MinHash(16)
+            m.update(b"hello")
+            with pytest.raises(ValueError, match="Empty bytes keys"):
+                await lsh.insert(b"", m)
+            assert not await lsh.has_key(b"")
+            assert await lsh.query(m) == []
 
     async def test_insert_duplicate_raises(self, storage_config):
         """Re-inserting an existing key must raise ValueError by default."""

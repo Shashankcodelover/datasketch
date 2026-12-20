@@ -363,6 +363,11 @@ if redis is not None and RedisStorage is not None:
         async def close(self):
             await self._redis.aclose()
 
+        def _validated_redis_key(self, key):
+            if isinstance(key, (bytes, str)) and not key:
+                raise ValueError("Empty keys are not supported in Redis storage.")
+            return self.redis_key(key)
+
         @property
         def initialized(self):
             return self._initialized
@@ -425,7 +430,7 @@ if redis is not None and RedisStorage is not None:
                 await self._insert(self._redis, key, *vals)
 
         async def _insert(self, r, key, *values):
-            redis_key = self.redis_key(key)
+            redis_key = self._validated_redis_key(key)
             await r.hset(self._name, key, redis_key)
             await r.rpush(redis_key, *values)
 
@@ -476,7 +481,7 @@ if redis is not None and RedisStorage is not None:
                     await self._redis.hdel(self._name, redis_key)  # type: ignore
 
         async def _insert(self, r, key, *values):
-            redis_key = self.redis_key(key)
+            redis_key = self._validated_redis_key(key)
             await r.hset(self._name, key, redis_key)
             await r.sadd(redis_key, *values)
 

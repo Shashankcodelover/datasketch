@@ -104,3 +104,30 @@ async def test_empty_buffer_leaves_client_open_on_execute_error(monkeypatch):
 
     assert first_client.aclose.await_count == 0
     assert storage._redis is first_client
+
+
+@pytest.mark.parametrize("storage_cls_name", ["AsyncRedisListStorage", "AsyncRedisSetStorage"])
+@pytest.mark.parametrize("empty_key", [b"", ""])
+@pytest.mark.parametrize("buffer", [False, True])
+async def test_redis_insert_rejects_empty_key_before_writes(monkeypatch, storage_cls_name, empty_key, buffer):
+    """Empty keys collide with the Redis hash key itself and must be rejected before any write."""
+    _events, _clients = _patch_redis(monkeypatch)
+    storage_cls = getattr(aio_storage, storage_cls_name)
+    storage = storage_cls(STORAGE_CONFIG_REDIS, name=b"test_storage")
+    storage._redis.hset = AsyncMock()
+    storage._redis.rpush = AsyncMock()
+    storage._redis.sadd = AsyncMock()
+    storage._buffer.hset = AsyncMock()
+    storage._buffer.rpush = AsyncMock()
+    storage._buffer.sadd = AsyncMock()
+
+    with pytest.raises(ValueError, match="Empty keys are not supported"):
+        await storage.insert(empty_key, b"bucket_val", buffer=buffer)
+
+    storage._redis.hset.assert_not_called()
+    storage._redis.rpush.assert_not_called()
+    storage._redis.sadd.assert_not_called()
+    storage._buffer.hset.assert_not_called()
+    storage._buffer.rpush.assert_not_called()
+    storage._buffer.sadd.assert_not_called()
+    await storage.close()
