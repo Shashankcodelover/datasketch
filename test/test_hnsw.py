@@ -167,6 +167,28 @@ def test_insert_rejects_none_key():
     assert index.query(np.zeros(2), k=1)[0][0] == 0
 
 
+def test_hnsw_supports_builtin_reversed():
+    index = HNSW(l2_distance, seed=1)
+    assert list(reversed(index)) == []
+
+    index.insert("a", np.zeros(2), level=0)
+    index.insert("b", np.ones(2), level=0)
+    index.insert("c", np.full(2, 2.0), level=0)
+    assert list(reversed(index)) == ["c", "b", "a"]
+    assert list(reversed(index)) == list(index.reversed())
+
+    # Soft-deleted points must be skipped, matching index.reversed() and iter(index).
+    index.remove("b")
+    assert list(reversed(index)) == ["c", "a"]
+    assert list(reversed(index)) == list(index.reversed())
+
+    # Hard-deleted and cleared indexes remain consistent.
+    index.remove("c", hard=True)
+    assert list(reversed(index)) == ["a"]
+    index.clear()
+    assert list(reversed(index)) == []
+
+
 class TestHNSW(unittest.TestCase):
     def test_pop_explicit_defaults_for_absent_points(self):
         points = self._create_random_points(n=3)

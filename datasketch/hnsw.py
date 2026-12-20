@@ -285,6 +285,12 @@ class HNSW(MutableMapping):
         """
         return (key for key in reversed(self._nodes) if not self._nodes[key].is_deleted)
 
+    def __reversed__(self) -> Iterator[Hashable]:
+        """Return a reverse iterator over the keys of the index that were not
+        soft-removed.
+        """
+        return self.reversed()
+
     def __eq__(self, __value: object) -> bool:
         """Return True only if the index parameters, random states, keys, points
         points, and index structures are equal, including deleted points.
