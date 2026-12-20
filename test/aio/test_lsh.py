@@ -81,6 +81,22 @@ async def test_mongo_flush_error_closes_client(monkeypatch):
     client.close.assert_called_once()
 
 
+async def test_async_lsh_count_requires_init_and_delegates_to_keys_size():
+    """count() must require initialization and return await self.keys.size()."""
+    lsh = AsyncMinHashLSH(num_perm=16, params=(4, 4))
+    with pytest.raises(RuntimeError, match="not initialized"):
+        await lsh.count()
+
+    keys_storage = Mock(size=AsyncMock(side_effect=[0, 2, 1]))
+    lsh.keys = keys_storage
+    lsh.hashtables = []
+
+    assert await lsh.count() == 0
+    assert await lsh.count() == 2
+    assert await lsh.count() == 1
+    assert keys_storage.size.await_count == 3
+
+
 @pytest.mark.parametrize("params", [(0, 4), (2, 0), (-1, 4), (2, -1), (0, 0)])
 def test_init_rejects_nonpositive_params(params):
     # Storage is only opened on await, so this needs no Mongo or Redis.
@@ -241,6 +257,23 @@ class TestAsyncMinHashLSH:
 
             await lsh.remove(b"a")
             assert await lsh.is_empty()
+
+    async def test_count(self, storage_config):
+        """count() returns the number of indexed keys even when sketches are identical."""
+        async with AsyncMinHashLSH(storage_config=storage_config, threshold=0.5, num_perm=16, prepickle=False) as lsh:
+            assert await lsh.count() == 0
+
+            m = MinHash(16)
+            m.update(b"identical")
+            await lsh.insert(b"a", m)
+            await lsh.insert(b"b", m)
+            assert await lsh.count() == 2
+
+            await lsh.remove(b"a")
+            assert await lsh.count() == 1
+
+            await lsh.remove(b"b")
+            assert await lsh.count() == 0
 
     async def test_query(self, storage_config):
         async with AsyncMinHashLSH(storage_config=storage_config, threshold=0.5, num_perm=16, prepickle=False) as lsh:

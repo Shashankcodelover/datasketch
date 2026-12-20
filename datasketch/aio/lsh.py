@@ -341,6 +341,12 @@ class AsyncMinHashLSH:
                 return True
         return False
 
+    async def count(self) -> int:
+        """Return the number of indexed keys."""
+        if self.keys is None:
+            raise RuntimeError("AsyncMinHashLSH is not initialized. Await the index before calling count().")
+        return await self.keys.size()
+
     @staticmethod
     def _H(hs):
         return bytes(hs.byteswap().data)
