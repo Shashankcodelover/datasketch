@@ -341,6 +341,21 @@ class AsyncMinHashLSH:
                 return True
         return False
 
+    async def clear(self) -> None:
+        """Remove every indexed key and bucket, leaving the index ready for reuse.
+
+        External storage is shared by indexes with the same basename. Finish
+        buffered queries and write sessions, and ensure other clients are not
+        using the index while it is being cleared.
+        """
+        if self.keys is None or self.hashtables is None:
+            raise RuntimeError("AsyncMinHashLSH is not initialized. Await the index before calling clear().")
+        await asyncio.gather(
+            self.keys._clear(),
+            *(hashtable._clear() for hashtable in self.hashtables),
+        )
+        self._minhash_scheme = None
+
     @staticmethod
     def _H(hs):
         return bytes(hs.byteswap().data)

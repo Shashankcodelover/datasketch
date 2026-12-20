@@ -81,6 +81,34 @@ async def test_mongo_flush_error_closes_client(monkeypatch):
     client.close.assert_called_once()
 
 
+async def test_async_lsh_clear_requires_init_and_resets_state():
+    """clear() must require initialization, clear all storages, and reset _minhash_scheme."""
+    lsh = AsyncMinHashLSH(num_perm=16, params=(4, 4))
+    with pytest.raises(RuntimeError, match="not initialized"):
+        await lsh.clear()
+
+    keys_storage = Mock(_clear=AsyncMock(), has_key=AsyncMock(return_value=False), insert=AsyncMock())
+    hashtables = [Mock(_clear=AsyncMock(), insert=AsyncMock()) for _ in range(lsh.b)]
+    lsh.keys = keys_storage
+    lsh.hashtables = hashtables
+    lsh._initialized = True
+
+    legacy_sig = MinHash(16, scheme="legacy")
+    await lsh.insert(b"a", legacy_sig)
+    assert lsh._minhash_scheme == "legacy"
+
+    await lsh.clear()
+    await lsh.clear()
+    assert keys_storage._clear.await_count == 2
+    assert all(ht._clear.await_count == 2 for ht in hashtables)
+    assert lsh._minhash_scheme is None
+
+    # Reinsertion with a different permutation scheme must succeed immediately after clear().
+    affine_sig = MinHash(16, scheme="affine32")
+    await lsh.insert(b"a", affine_sig)
+    assert lsh._minhash_scheme == "affine32"
+
+
 @pytest.mark.parametrize("params", [(0, 4), (2, 0), (-1, 4), (2, -1), (0, 0)])
 def test_init_rejects_nonpositive_params(params):
     # Storage is only opened on await, so this needs no Mongo or Redis.
@@ -241,6 +269,41 @@ class TestAsyncMinHashLSH:
 
             await lsh.remove(b"a")
             assert await lsh.is_empty()
+
+    async def test_clear(self, storage_config):
+        """clear() empties only the target index, preserves neighbors, and allows reinsertion."""
+        neighbor_cfg = {**storage_config, "basename": b"async_lsh_neighbor"}
+        if storage_config["type"] == "aiomongo":
+            neighbor_cfg["mongo"] = {**storage_config["mongo"], "collection_prefix": "neighbor_"}
+
+        async with (
+            AsyncMinHashLSH(storage_config=storage_config, num_perm=16, params=(4, 4), prepickle=False) as lsh,
+            AsyncMinHashLSH(storage_config=neighbor_cfg, num_perm=16, params=(4, 4), prepickle=False) as neighbor,
+        ):
+            sig = MinHash(16, scheme="legacy")
+            sig.update(b"alpha")
+            await lsh.insert(b"a", sig)
+            await lsh.insert(b"b", sig)
+            await neighbor.insert(b"other", sig)
+
+            await lsh.clear()
+            await lsh.clear()
+            assert await lsh.is_empty()
+            assert await lsh.query(sig) == []
+            assert not await lsh.has_key(b"a")
+            assert not await lsh.has_key(b"b")
+            assert await lsh.get_counts() == [{} for _ in range(lsh.b)]
+
+            # Neighboring basename must remain completely untouched.
+            assert await neighbor.has_key(b"other")
+            assert await neighbor.query(sig) == [b"other"]
+
+            new_sig = MinHash(16, scheme="affine32")
+            new_sig.update(b"beta")
+            await lsh.insert(b"a", new_sig)
+            assert await lsh.query(new_sig) == [b"a"]
+
+            await neighbor.clear()
 
     async def test_query(self, storage_config):
         async with AsyncMinHashLSH(storage_config=storage_config, threshold=0.5, num_perm=16, prepickle=False) as lsh:

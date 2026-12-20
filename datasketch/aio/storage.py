@@ -271,6 +271,9 @@ if motor is not None and ReturnDocument is not None:
             else:
                 await self._collection.delete_many({"key": {"$in": keys}})
 
+        async def _clear(self):
+            await self._collection.delete_many({})
+
         async def remove_val(self, key, val, **kwargs):
             pass
 
@@ -373,6 +376,32 @@ if redis is not None and RedisStorage is not None:
 
         async def redis_keys(self):
             return await self._redis.hvals(self._name)  # type: ignore
+
+        async def _clear(self):
+            pool = self._redis.connection_pool
+            if not getattr(pool, "connection_kwargs", {}).get("decode_responses"):
+                await self._clear_keys(self._redis)
+                return
+
+            # A text decoder can lose information in binary bucket or item keys.
+            options = {**pool.connection_kwargs, "decode_responses": False}
+            binary_pool = redis.ConnectionPool(connection_class=pool.connection_class, **options)
+            binary_client = redis.Redis(connection_pool=binary_pool)
+            try:
+                await self._clear_keys(binary_client)
+            finally:
+                await binary_client.aclose()
+                await binary_pool.disconnect()
+
+        async def _clear_keys(self, client):
+            cursor = 0
+            while True:
+                cursor, entries = await client.hscan(self._name, cursor=cursor, count=self.buffer_size)
+                if entries:
+                    await client.delete(*(self.redis_key(key) for key in entries))
+                if cursor == 0:
+                    break
+            await client.delete(self._name)
 
         def status(self):
             status = self._parse_config(self.config["redis"])
