@@ -308,6 +308,30 @@ class AsyncMinHashLSH:
             return [pickle.loads(key) for key in candidates]
         return list(candidates)
 
+    async def query_many(self, minhashes, batch_size: int = 100) -> list[list]:
+        """Query candidate keys for multiple MinHashes with bounded concurrency.
+
+        :param minhashes: Iterable of :class:`datasketch.MinHash` instances to query.
+        :param int batch_size: Maximum number of concurrent queries in flight (default=100).
+        :return: List of candidate key lists in the same order as ``minhashes``.
+        """
+        if isinstance(batch_size, bool) or not isinstance(batch_size, int) or batch_size < 1:
+            raise ValueError("batch_size must be a positive integer")
+        if self.keys is None or self.hashtables is None:
+            raise RuntimeError("AsyncMinHashLSH is not initialized. Await the index before calling query_many().")
+
+        sketches = list(minhashes)
+        if not sketches:
+            return []
+
+        semaphore = asyncio.Semaphore(batch_size)
+
+        async def _bounded_query(minhash):
+            async with semaphore:
+                return await self.query(minhash)
+
+        return list(await asyncio.gather(*(_bounded_query(m) for m in sketches)))
+
     async def has_key(self, key):
         """See :class:`datasketch.MinHashLSH`."""
         if self.prepickle:

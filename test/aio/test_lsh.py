@@ -81,6 +81,48 @@ async def test_mongo_flush_error_closes_client(monkeypatch):
     client.close.assert_called_once()
 
 
+async def test_async_lsh_query_many_preserves_order_and_bounds_concurrency():
+    """query_many() must validate inputs, bound in-flight queries, and preserve input order."""
+    lsh = AsyncMinHashLSH(num_perm=16, params=(4, 4))
+    with pytest.raises(ValueError, match="positive integer"):
+        await lsh.query_many([], batch_size=0)
+    with pytest.raises(ValueError, match="positive integer"):
+        await lsh.query_many([], batch_size=-1)
+    with pytest.raises(ValueError, match="positive integer"):
+        await lsh.query_many([], batch_size=True)
+    with pytest.raises(RuntimeError, match="not initialized"):
+        await lsh.query_many([])
+
+    lsh.keys = Mock()
+    lsh.hashtables = [Mock() for _ in range(lsh.b)]
+    assert await lsh.query_many([]) == []
+
+    in_flight = 0
+    max_in_flight = 0
+    sketches = []
+    for i in range(6):
+        m = MinHash(16)
+        m.update(f"item-{i}".encode())
+        sketches.append(m)
+
+    # Reverse delays so later tasks finish earlier; output must still match input order.
+    async def fake_query(minhash):
+        nonlocal in_flight, max_in_flight
+        in_flight += 1
+        max_in_flight = max(max_in_flight, in_flight)
+        idx = sketches.index(minhash)
+        try:
+            await asyncio.sleep(0.01 * (len(sketches) - idx))
+            return [f"key-{idx}".encode()]
+        finally:
+            in_flight -= 1
+
+    lsh.query = fake_query  # type: ignore[method-assign]
+    results = await lsh.query_many((m for m in sketches), batch_size=2)
+    assert max_in_flight <= 2
+    assert results == [[f"key-{i}".encode()] for i in range(len(sketches))]
+
+
 @pytest.mark.parametrize("params", [(0, 4), (2, 0), (-1, 4), (2, -1), (0, 0)])
 def test_init_rejects_nonpositive_params(params):
     # Storage is only opened on await, so this needs no Mongo or Redis.
@@ -258,6 +300,24 @@ class TestAsyncMinHashLSH:
             await asyncio.gather(*fs)
             result = await lsh.query(m1)
             assert b"a" in result
+
+    async def test_query_many(self, storage_config):
+        """query_many() returns one candidate list per sketch in input order."""
+        async with AsyncMinHashLSH(storage_config=storage_config, threshold=0.5, num_perm=16, prepickle=False) as lsh:
+            m1 = MinHash(16)
+            m1.update(b"alpha")
+            m2 = MinHash(16)
+            m2.update(b"beta")
+            m3 = MinHash(16)
+            m3.update(b"gamma")
+            await lsh.insert(b"k1", m1)
+            await lsh.insert(b"k2", m2)
+
+            results = await lsh.query_many([m2, m3, m1], batch_size=2)
+            assert len(results) == 3
+            assert b"k2" in results[0]
+            assert results[1] == []
+            assert b"k1" in results[2]
             result = await lsh.query(m2)
             assert b"b" in result
 
@@ -617,6 +677,24 @@ class TestWeightedMinHashLSH:
             await lsh.insert(b"b", m2)
             result = await lsh.query(m1)
             assert b"a" in result
+
+    async def test_query_many(self, storage_config):
+        """query_many() returns one candidate list per sketch in input order."""
+        async with AsyncMinHashLSH(storage_config=storage_config, threshold=0.5, num_perm=16, prepickle=False) as lsh:
+            m1 = MinHash(16)
+            m1.update(b"alpha")
+            m2 = MinHash(16)
+            m2.update(b"beta")
+            m3 = MinHash(16)
+            m3.update(b"gamma")
+            await lsh.insert(b"k1", m1)
+            await lsh.insert(b"k2", m2)
+
+            results = await lsh.query_many([m2, m3, m1], batch_size=2)
+            assert len(results) == 3
+            assert b"k2" in results[0]
+            assert results[1] == []
+            assert b"k1" in results[2]
             result = await lsh.query(m2)
             assert b"b" in result
 
