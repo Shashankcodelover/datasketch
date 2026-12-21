@@ -3,6 +3,7 @@ from __future__ import annotations
 import copy
 import struct
 import warnings
+from collections.abc import Iterable
 from typing import Callable, Optional
 
 import numpy as np
@@ -145,6 +146,18 @@ class HyperLogLog:
         bits = hv >> self.p
         # Update the register
         self.reg[reg_index] = max(self.reg[reg_index], self._get_rank(bits))
+
+    def update_batch(self, b: Iterable) -> None:
+        """Update the HyperLogLog with new data values from an iterable.
+        Each value is hashed using the hash function specified by the
+        `hashfunc` argument in the constructor.
+
+        Args:
+            b (Iterable): Values to be hashed using the hash function specified.
+
+        """
+        for value in b:
+            self.update(value)
 
     def count(self) -> float:
         """Estimate the cardinality of the data values seen so far.

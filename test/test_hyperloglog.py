@@ -185,6 +185,32 @@ class TestHyperLogLog(unittest.TestCase):
         self.assertEqual(h1, h2)
         self.assertEqual(h1.hashfunc, h2.hashfunc)
 
+    def test_update_batch(self):
+        values = [b"apple", b"pear", b"apple", b"banana"]
+        h_single = self._class(p=8)
+        for v in values:
+            h_single.update(v)
+
+        h_batch = self._class(p=8)
+        h_batch.update_batch(iter(values))
+        self.assertTrue(np.array_equal(h_single.reg, h_batch.reg))
+
+        # Empty iterable leaves state unchanged.
+        h_empty = self._class(p=8)
+        h_empty.update_batch(iter(()))
+        self.assertTrue(h_empty.is_empty())
+        h_batch.update_batch(iter(()))
+        self.assertTrue(np.array_equal(h_single.reg, h_batch.reg))
+
+        # Custom hash function matches repeated update() calls.
+        custom_values = [0b00011111, 0b00000001, 0b00011111, 0x000000F5]
+        hc_single = self._class(4, hashfunc=fake_hash_func)
+        for v in custom_values:
+            hc_single.update(v)
+        hc_batch = self._class(4, hashfunc=fake_hash_func)
+        hc_batch.update_batch(iter(custom_values))
+        self.assertTrue(np.array_equal(hc_single.reg, hc_batch.reg))
+
 
 class TestHyperLogLogSpecific(unittest.TestCase):
     def test_hyperloglog_large_card_est(self):
