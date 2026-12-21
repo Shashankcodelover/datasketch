@@ -198,6 +198,45 @@ class TestWeightedMinHashLSHForest(unittest.TestCase):
         self.assertEqual(forest.k, forest2.k)
         self.assertEqual(forest.hashranges, forest2.hashranges)
 
+    def test_unindexed_key_not_returned_before_index(self):
+        m = MinHash(num_perm=16)
+        m.update(b"apple")
+        forest = MinHashLSHForest(num_perm=16, l=2)
+        forest.add("first", m)
+        forest.index()
+
+        # Adding a key sharing identical bands must stay hidden until index().
+        forest.add("later", m)
+        self.assertIn("later", forest)
+        self.assertEqual(forest.query(m, 10), ["first"])
+        self.assertEqual(forest.query_ranked(m, 10), [("first", 1.0)])
+
+        # Pickle round-trip must preserve pending unindexed status.
+        restored = pickle.loads(pickle.dumps(forest))
+        self.assertEqual(restored.query(m, 10), ["first"])
+        restored.index()
+        self.assertEqual(sorted(restored.query(m, 10)), ["first", "later"])
+
+        forest.index()
+        self.assertEqual(sorted(forest.query(m, 10)), ["first", "later"])
+        self.assertEqual(sorted(forest.query_ranked(m, 10)), [("first", 1.0), ("later", 1.0)])
+
+    def test_legacy_pickle_without_pending_keys(self):
+        m = MinHash(num_perm=16)
+        m.update(b"apple")
+        forest = MinHashLSHForest(num_perm=16, l=2)
+        forest.add("first", m)
+        forest.index()
+        # Simulate a forest pickled before _pending_keys existed.
+        if hasattr(forest, "_pending_keys"):
+            delattr(forest, "_pending_keys")
+        self.assertEqual(forest.query(m, 10), ["first"])
+        # Adding a new key afterwards must still hide it until index().
+        forest.add("later", m)
+        self.assertEqual(forest.query(m, 10), ["first"])
+        forest.index()
+        self.assertEqual(sorted(forest.query(m, 10)), ["first", "later"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -45,6 +45,8 @@ class MinHashLSHForest:
         self.sorted_hashtables = [[] for _ in range(self.l)]
         # The permutation scheme of the indexed MinHash, learned on first add.
         self._minhash_scheme = None
+        # Keys added since the last index() call must stay hidden from queries.
+        self._pending_keys = set()
 
     def add(self, key: Hashable, minhash: MinHash) -> None:
         """Add a unique key, together
@@ -72,14 +74,17 @@ class MinHashLSHForest:
             self.__dict__.setdefault(field, {})[key] = hashvalues.dtype
         for H, hashtable in zip(self.keys[key], self.hashtables):
             hashtable[H].append(key)
+        self.__dict__.setdefault("_pending_keys", set()).add(key)
 
     def index(self) -> None:
         """Index all the keys added so far and make them searchable."""
         for i, hashtable in enumerate(self.hashtables):
             self.sorted_hashtables[i] = [H for H in hashtable]
             self.sorted_hashtables[i].sort()
+        self.__dict__.setdefault("_pending_keys", set()).clear()
 
     def _query(self, hash_bands, prefix_size):
+        pending_keys = getattr(self, "_pending_keys", None)
         for ht, band, hashtable in zip(self.sorted_hashtables, hash_bands, self.hashtables):
             hp = band[:prefix_size]
             i = self._binary_search(len(ht), lambda x, ht=ht, hp=hp: ht[x][:prefix_size] >= hp)
@@ -87,6 +92,8 @@ class MinHashLSHForest:
                 j = i
                 while j < len(ht) and ht[j][:prefix_size] == hp:
                     for key in hashtable[ht[j]]:
+                        if pending_keys and key in pending_keys:
+                            continue
                         yield key
                     j += 1
 
