@@ -570,6 +570,10 @@ class MinHashLSH:
         self.keys._clear()
         self._minhash_scheme = None
 
+    def count(self) -> int:
+        """Return the number of stored key records, excluding pending writes."""
+        return self.keys.size()
+
     def is_empty(self) -> bool:
         """Returns:
         bool: `True` only if the index is empty.

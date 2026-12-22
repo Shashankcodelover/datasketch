@@ -159,6 +159,22 @@ class TestMinHashLSH(unittest.TestCase):
 
         self.assertRaises(ValueError, lsh.remove, "c")
 
+    def test_count(self):
+        lsh = MinHashLSH(num_perm=16, params=(2, 8))
+        self.assertEqual(lsh.count(), 0)
+
+        m = MinHash(num_perm=16)
+        m.update(b"apple")
+        lsh.insert("a", m)
+        lsh.insert("b", m)
+        self.assertEqual(lsh.count(), 2)
+
+        lsh.remove("a")
+        self.assertEqual(lsh.count(), 1)
+
+        lsh.clear()
+        self.assertEqual(lsh.count(), 0)
+
     def test_pickle(self):
         lsh = MinHashLSH(threshold=0.5, num_perm=16)
         m1 = MinHash(16)
